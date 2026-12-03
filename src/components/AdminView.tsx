@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   ArrowDown,
   ArrowUp,
@@ -9,51 +8,72 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
+  Lock,
   LogOut,
   Plus,
   RotateCcw,
   Search,
-  ShieldAlert,
   Star,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import { auth, googleProvider } from '../firebase';
 import { AppData, Category, Dish, RestaurantConfig, Review } from '../types';
 import { DEFAULT_APP_DATA } from '../data/defaults';
 import { compressImageFile, formatUYU } from '../utils/storage';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
-  checkIsAdminUser,
-  deleteCategoryFromCloud,
-  deleteDishFromCloud,
-  deleteReviewFromCloud,
-  ensureCloudSeededIfEmpty,
-  replaceAllCloudData,
-  saveCategoriesOrderToCloud,
-  saveCategoryToCloud,
-  saveConfigToCloud,
-  saveDishToCloud,
-  saveReviewToCloud,
-} from '../services/firestoreService';
+  apiDeleteCategory,
+  apiDeleteDish,
+  apiDeleteReview,
+  apiReplaceAllData,
+  apiSaveCategoriesOrder,
+  apiSaveCategory,
+  apiSaveConfig,
+  apiSaveDish,
+  apiSaveReview,
+  changeAdminPassword,
+  fetchAdminStatus,
+  loginAdminWithPassword,
+  setupInitialAdminPassword,
+} from '../services/apiService';
 import { DishImage, LosHermanosEmblem, SAMPLE_PHOTO_LIST } from './LosHermanosEmblem';
 
 interface AdminViewProps {
   data: AppData;
+  onDataSynced: (nextData: AppData) => void;
   onNotify: (message: string) => void;
   onExitAdmin: () => void;
 }
 
 type AdminTab = 'platos' | 'categorias' | 'config';
 
-export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmin }) => {
-  const [user, setUser] = useState<User | null>(auth.currentUser);
-  const [authReady, setAuthReady] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [authLoading, setAuthLoading] = useState(false);
+export const AdminView: React.FC<AdminViewProps> = ({
+  data,
+  onDataSynced,
+  onNotify,
+  onExitAdmin,
+}) => {
+  // Auth state (token kept strictly in React memory — never localStorage)
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [passcodeConfigured, setPasscodeConfigured] = useState(true);
+  const [envManaged, setEnvManaged] = useState(false);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+
+  // Single-password login / one-time initial setup inputs
+  const [passwordInput, setPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState('');
+
+  // Change-password inputs inside Admin panel
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordChangeError, setPasswordChangeError] = useState('');
+
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>('platos');
 
@@ -76,36 +96,30 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
   const [isNewReview, setIsNewReview] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const importFileRef = useRef<HTMLInputElement | null>(null);
-  const seededRef = useRef(false);
 
   useEffect(() => {
     setConfigDraft(data.config);
   }, [data.config]);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (nextUser) {
-        const allowed = await checkIsAdminUser(nextUser);
-        setIsAdmin(allowed);
-        if (allowed && !seededRef.current) {
-          seededRef.current = true;
-          try {
-            const didSeed = await ensureCloudSeededIfEmpty(DEFAULT_APP_DATA);
-            if (didSeed) {
-              onNotify('Base de datos inicializada en la nube.');
-            }
-          } catch {
-            // handled gracefully if offline
-          }
-        }
-      } else {
-        setIsAdmin(false);
-      }
-      setAuthReady(true);
-    });
-    return () => unsub();
-  }, [onNotify]);
+    let active = true;
+    fetchAdminStatus()
+      .then((status) => {
+        if (!active) return;
+        setPasscodeConfigured(status.configured);
+        setEnvManaged(status.envManaged);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthError('No pudimos conectar con el servidor de administración.');
+      })
+      .finally(() => {
+        if (active) setStatusLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const filteredDishes = useMemo(() => {
     const q = dishSearch.trim().toLowerCase();
@@ -115,36 +129,78 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
     );
   }, [data.dishes, dishSearch]);
 
-  const handleGoogleSignIn = async () => {
-    setAuthLoading(true);
+  const handleFirstTimeSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (passwordInput.length < 4) {
+      setAuthError('La contraseña debe tener al menos 4 caracteres.');
+      return;
+    }
+    if (passwordInput !== confirmPasswordInput) {
+      setAuthError('Las contraseñas no coinciden.');
+      return;
+    }
+    setAuthSubmitting(true);
     setAuthError('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      const res = await setupInitialAdminPassword(passwordInput);
+      setAuthToken(res.token);
+      setPasscodeConfigured(true);
+      setEnvManaged(res.envManaged);
+      setPasswordInput('');
+      setConfirmPasswordInput('');
+      onNotify('Contraseña única configurada. Acceso desbloqueado.');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
-        setAuthError('Se cerró la ventana de inicio de sesión. Intentá nuevamente.');
-      } else {
-        setAuthError('No pudimos iniciar sesión con Google. Verificá los permisos de ventanas emergentes.');
-      }
+      setAuthError(err instanceof Error ? err.message : 'No se pudo configurar la contraseña.');
     } finally {
-      setAuthLoading(false);
+      setAuthSubmitting(false);
     }
   };
 
-  const handleSignOut = async () => {
-    await signOut(auth);
-    setIsAdmin(false);
-    onNotify('Sesión de administrador cerrada.');
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordInput) {
+      setAuthError('Ingresá la contraseña.');
+      return;
+    }
+    setAuthSubmitting(true);
+    setAuthError('');
+    try {
+      const res = await loginAdminWithPassword(passwordInput);
+      setAuthToken(res.token);
+      setEnvManaged(res.envManaged);
+      setPasswordInput('');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Contraseña incorrecta.');
+    } finally {
+      setAuthSubmitting(false);
+    }
   };
 
-  const runCloudMutation = async (fn: () => Promise<void>, successMessage: string) => {
+  const handleLock = () => {
+    setAuthToken(null);
+    setPasswordInput('');
+    setAuthError('');
+    onNotify('Panel bloqueado.');
+  };
+
+  const runServerMutation = async (
+    fn: (token: string) => Promise<AppData>,
+    successMessage: string
+  ) => {
+    if (!authToken) return;
     setSaving(true);
     try {
-      await fn();
+      const updated = await fn(authToken);
+      onDataSynced(updated);
       onNotify(successMessage);
-    } catch {
-      onNotify('Error al guardar en la nube. Verificá tu conexión y permisos.');
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        setAuthToken(null);
+        setAuthError('Tu sesión venció. Volvé a ingresar tu contraseña.');
+      } else {
+        onNotify(err instanceof Error ? err.message : 'Error al guardar los cambios.');
+      }
     } finally {
       setSaving(false);
     }
@@ -180,7 +236,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
     try {
       const dataUrl = await compressImageFile(file);
       setEditingDish({ ...editingDish, image: dataUrl });
-      onNotify('Foto optimizada para sincronización en la nube.');
+      onNotify('Foto optimizada y lista para publicar.');
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'No se pudo procesar la foto.');
     } finally {
@@ -204,10 +260,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
       categoryId: editingDish.categoryId || data.categories[0]?.id || 'cat-brasero',
     };
 
-    await runCloudMutation(
-      async () => {
-        await saveDishToCloud(cleanDish);
+    await runServerMutation(
+      async (token) => {
+        const next = await apiSaveDish(token, cleanDish);
         setEditingDish(null);
+        return next;
       },
       isNewDish
         ? 'Plato publicado en todos los dispositivos.'
@@ -216,15 +273,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
   };
 
   const handleToggleStock = async (dish: Dish) => {
-    await runCloudMutation(
-      () => saveDishToCloud({ ...dish, outOfStock: !dish.outOfStock }),
+    await runServerMutation(
+      (token) => apiSaveDish(token, { ...dish, outOfStock: !dish.outOfStock }),
       dish.outOfStock ? 'Plato activado en la carta.' : 'Plato marcado como agotado.'
     );
   };
 
   const handleDeleteDish = async (dishId: string) => {
-    await runCloudMutation(
-      () => deleteDishFromCloud(dishId),
+    await runServerMutation(
+      (token) => apiDeleteDish(token, dishId),
       'Plato eliminado en todos los dispositivos.'
     );
   };
@@ -239,22 +296,24 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
       name: trimmed,
       order: data.categories.length,
     };
-    await runCloudMutation(
-      async () => {
-        await saveCategoryToCloud(newCat);
+    await runServerMutation(
+      async (token) => {
+        const next = await apiSaveCategory(token, newCat);
         setNewCategoryName('');
+        return next;
       },
-      `Categoría "${trimmed}" publicada.`
+      `Categoría "${trimmed}" creada.`
     );
   };
 
   const handleSaveCategoryRename = async (cat: Category) => {
     const trimmed = editingCatName.trim();
     if (!trimmed) return;
-    await runCloudMutation(
-      async () => {
-        await saveCategoryToCloud({ ...cat, name: trimmed });
+    await runServerMutation(
+      async (token) => {
+        const next = await apiSaveCategory(token, { ...cat, name: trimmed });
         setEditingCatId(null);
+        return next;
       },
       'Categoría renombrada.'
     );
@@ -268,8 +327,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
     next[index] = next[target];
     next[target] = temp;
     const reindexed = next.map((c, idx) => ({ ...c, order: idx }));
-    await runCloudMutation(
-      () => saveCategoriesOrderToCloud(reindexed),
+    await runServerMutation(
+      (token) => apiSaveCategoriesOrder(token, reindexed),
       'Orden de categorías actualizado.'
     );
   };
@@ -279,19 +338,17 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
       onNotify('Debe quedar al menos una categoría activa.');
       return;
     }
-    const fallbackId = data.categories.find((c) => c.id !== catId)?.id || '';
-    const affectedDishes = data.dishes.filter((d) => d.categoryId === catId);
-    await runCloudMutation(
-      () => deleteCategoryFromCloud(catId, fallbackId, affectedDishes),
+    await runServerMutation(
+      (token) => apiDeleteCategory(token, catId),
       'Categoría eliminada en todos los dispositivos.'
     );
   };
 
-  // --- CONFIG, REVIEWS & BACKUP HANDLERS ---
+  // --- CONFIG, REVIEWS, PASSWORD CHANGE & BACKUP HANDLERS ---
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    await runCloudMutation(
-      () => saveConfigToCloud(configDraft),
+    await runServerMutation(
+      (token) => apiSaveConfig(token, configDraft),
       'Configuración guardada y sincronizada.'
     );
   };
@@ -307,17 +364,52 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
       ordered: editingReview.ordered.trim(),
       rating: Math.max(1, Math.min(5, Number(editingReview.rating) || 5)),
     };
-    await runCloudMutation(
-      async () => {
-        await saveReviewToCloud(cleanReview);
+    await runServerMutation(
+      async (token) => {
+        const next = await apiSaveReview(token, cleanReview);
         setEditingReview(null);
+        return next;
       },
       isNewReview ? 'Reseña publicada.' : 'Reseña actualizada.'
     );
   };
 
   const handleDeleteReview = async (reviewId: string) => {
-    await runCloudMutation(() => deleteReviewFromCloud(reviewId), 'Reseña eliminada.');
+    await runServerMutation((token) => apiDeleteReview(token, reviewId), 'Reseña eliminada.');
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authToken) return;
+    setPasswordChangeError('');
+    if (!currentPassword) {
+      setPasswordChangeError('Ingresá tu contraseña actual.');
+      return;
+    }
+    if (newPassword.length < 4) {
+      setPasswordChangeError('La nueva contraseña debe tener al menos 4 caracteres.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordChangeError('La nueva contraseña y su confirmación no coinciden.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await changeAdminPassword(authToken, currentPassword, newPassword);
+      setAuthToken(res.token);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      onNotify('Contraseña de administrador actualizada en todos los dispositivos.');
+    } catch (err) {
+      setPasswordChangeError(
+        err instanceof Error ? err.message : 'No se pudo cambiar la contraseña.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleExportBackup = () => {
@@ -344,24 +436,22 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
           onNotify('El archivo JSON no tiene el formato válido.');
           return;
         }
-        const importedCategories: Category[] =
-          parsed.categories.length > 0
-            ? parsed.categories.map((c, idx) => ({
-                id: c.id,
-                name: c.name,
-                order: typeof c.order === 'number' ? c.order : idx,
-              }))
-            : DEFAULT_APP_DATA.categories;
-
         const nextData: AppData = {
           config: { ...DEFAULT_APP_DATA.config, ...parsed.config },
-          categories: importedCategories,
+          categories:
+            parsed.categories.length > 0
+              ? parsed.categories.map((c, idx) => ({
+                  id: c.id,
+                  name: c.name,
+                  order: typeof c.order === 'number' ? c.order : idx,
+                }))
+              : DEFAULT_APP_DATA.categories,
           dishes: parsed.dishes,
           reviews: Array.isArray(parsed.reviews) ? parsed.reviews : DEFAULT_APP_DATA.reviews,
         };
 
-        await runCloudMutation(
-          () => replaceAllCloudData(nextData, true),
+        await runServerMutation(
+          (token) => apiReplaceAllData(token, nextData),
           'Respaldo importado y sincronizado en todos los dispositivos.'
         );
       } catch {
@@ -374,29 +464,30 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
   };
 
   const handleResetDefaults = async () => {
-    await runCloudMutation(
-      async () => {
-        await replaceAllCloudData(DEFAULT_APP_DATA, true);
+    await runServerMutation(
+      async (token) => {
+        const next = await apiReplaceAllData(token, DEFAULT_APP_DATA);
         setConfirmResetOpen(false);
+        return next;
       },
-      'Datos originales restaurados en la nube.'
+      'Datos originales restaurados en todos los dispositivos.'
     );
   };
 
-  // --- AUTH LOADING ---
-  if (!authReady) {
+  // --- STATUS LOADING ---
+  if (statusLoading) {
     return (
       <div className="min-h-[75vh] bg-[#14100E] flex items-center justify-center px-5 py-16">
         <div className="flex items-center gap-3 text-sm text-[#A39689]">
           <Loader2 className="w-5 h-5 animate-spin text-[#C99A45]" />
-          <span>Verificando acceso de administrador...</span>
+          <span>Cargando panel de administración...</span>
         </div>
       </div>
     );
   }
 
-  // --- GOOGLE AUTH GATE ---
-  if (!user || !isAdmin) {
+  // --- SINGLE-PASSWORD GATE (NO EMAIL, NO GOOGLE, NO PUBLIC SIGNUP) ---
+  if (!authToken) {
     return (
       <div className="animate-page-enter min-h-[75vh] bg-[#14100E] flex items-center justify-center px-5 py-16">
         <div className="w-full max-w-sm bg-[#1D1714] border border-[rgba(255,248,238,0.1)] rounded-2xl p-7 text-center">
@@ -406,63 +497,149 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
           <h1 className="font-display text-2xl font-semibold text-[#F5EFE6]">
             Panel de Administración
           </h1>
-          <p className="text-xs text-[#A39689] mt-1.5 mb-6 leading-relaxed">
-            Iniciá sesión con tu cuenta autorizada de Google para editar platos, fotos y precios con
-            sincronización inmediata en todos los dispositivos.
-          </p>
 
-          {user && !isAdmin && (
-            <div className="mb-5 p-3.5 rounded-xl bg-[#14100E] border border-[rgba(200,75,28,0.35)] text-left flex items-start gap-2.5">
-              <ShieldAlert className="w-4 h-4 text-[#E58D6B] shrink-0 mt-0.5" />
-              <div className="text-xs text-[#D1C6BA] leading-relaxed">
-                <p className="font-semibold text-[#F5EFE6]">Cuenta sin permisos de edición</p>
-                <p className="mt-0.5 text-[#A39689]">
-                  Iniciaste sesión como <span className="text-[#F5EFE6]">{user.email}</span>. Usá la
-                  cuenta administradora ({BOOTSTRAPPED_ADMIN_EMAIL}).
-                </p>
-              </div>
-            </div>
+          {!passcodeConfigured ? (
+            <>
+              <p className="text-xs text-[#A39689] mt-1.5 mb-6 leading-relaxed">
+                Definí tu contraseña única de acceso. Una vez guardada, solo quien tenga esta clave
+                podrá entrar y editar la carta.
+              </p>
+
+              <form onSubmit={handleFirstTimeSetup} className="space-y-3.5 text-left">
+                <div>
+                  <label htmlFor="setup-pass" className="block text-xs text-[#A39689] mb-1">
+                    Nueva contraseña única
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-[#8C7E72] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="setup-pass"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="new-password"
+                      value={passwordInput}
+                      onChange={(e) => {
+                        setPasswordInput(e.target.value);
+                        if (authError) setAuthError('');
+                      }}
+                      placeholder="Elegí tu contraseña (mín. 4 caracteres)"
+                      className="w-full pl-10 pr-10 py-2.5 rounded-lg bg-[#14100E] border border-[rgba(255,248,238,0.12)] text-sm text-[#F5EFE6] placeholder-[#6B5F55] focus:outline-none focus:border-[#C84B1C]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#8C7E72] hover:text-[#F5EFE6] cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="setup-pass-confirm" className="block text-xs text-[#A39689] mb-1">
+                    Repetí la contraseña
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-[#8C7E72] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="setup-pass-confirm"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="new-password"
+                      value={confirmPasswordInput}
+                      onChange={(e) => {
+                        setConfirmPasswordInput(e.target.value);
+                        if (authError) setAuthError('');
+                      }}
+                      placeholder="Confirmá tu contraseña"
+                      className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-[#14100E] border border-[rgba(255,248,238,0.12)] text-sm text-[#F5EFE6] placeholder-[#6B5F55] focus:outline-none focus:border-[#C84B1C]"
+                    />
+                  </div>
+                </div>
+
+                {authError && (
+                  <p role="alert" className="text-xs text-[#E58D6B]">
+                    {authError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={authSubmitting}
+                  className="w-full py-3 rounded-lg bg-[#C84B1C] hover:bg-[#B03F15] disabled:opacity-60 text-sm font-semibold text-[#F5EFE6] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  {authSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Guardar contraseña y entrar</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onExitAdmin}
+                  className="w-full py-2 text-xs text-[#A39689] hover:text-[#F5EFE6] transition-colors cursor-pointer text-center"
+                >
+                  Volver al sitio
+                </button>
+              </form>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-[#A39689] mt-1.5 mb-6 leading-relaxed">
+                Ingresá tu contraseña de administrador para editar platos, precios y horarios.
+              </p>
+
+              <form onSubmit={handlePasswordLogin} className="space-y-4">
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#8C7E72] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoFocus
+                    autoComplete="current-password"
+                    value={passwordInput}
+                    onChange={(e) => {
+                      setPasswordInput(e.target.value);
+                      if (authError) setAuthError('');
+                    }}
+                    placeholder="Contraseña"
+                    aria-label="Contraseña de administrador"
+                    className="w-full pl-10 pr-10 py-3 rounded-lg bg-[#14100E] border border-[rgba(255,248,238,0.12)] text-sm text-[#F5EFE6] placeholder-[#6B5F55] focus:outline-none focus:border-[#C84B1C]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#8C7E72] hover:text-[#F5EFE6] cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {authError && (
+                  <p role="alert" className="text-xs text-[#E58D6B]">
+                    {authError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={authSubmitting}
+                  className="w-full py-3 rounded-lg bg-[#C84B1C] hover:bg-[#B03F15] disabled:opacity-60 text-sm font-semibold text-[#F5EFE6] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  {authSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Ingresar</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onExitAdmin}
+                  className="w-full py-2 text-xs text-[#A39689] hover:text-[#F5EFE6] transition-colors cursor-pointer"
+                >
+                  Volver al sitio
+                </button>
+              </form>
+            </>
           )}
-
-          {authError && (
-            <p role="alert" className="text-xs text-[#E58D6B] mb-4">
-              {authError}
-            </p>
-          )}
-
-          <div className="space-y-3">
-            <button
-              type="button"
-              disabled={authLoading}
-              onClick={handleGoogleSignIn}
-              className="w-full py-3 px-4 rounded-lg bg-[#C84B1C] hover:bg-[#B03F15] disabled:opacity-60 text-sm font-semibold text-[#F5EFE6] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              {authLoading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Cloud className="w-4 h-4" />
-              )}
-              <span>{user && !isAdmin ? 'Cambiar cuenta de Google' : 'Ingresar con Google'}</span>
-            </button>
-
-            {user && !isAdmin && (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="w-full py-2.5 rounded-lg bg-[#14100E] hover:bg-[#271F1B] border border-[rgba(255,248,238,0.1)] text-xs font-medium text-[#A39689] hover:text-[#F5EFE6] transition-colors cursor-pointer"
-              >
-                Cerrar sesión actual
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onExitAdmin}
-              className="w-full py-2 text-xs text-[#A39689] hover:text-[#F5EFE6] transition-colors cursor-pointer"
-            >
-              Volver al sitio
-            </button>
-          </div>
         </div>
       </div>
     );
@@ -480,8 +657,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
             <p className="text-xs text-[#A39689] mt-1 flex items-center gap-1.5">
               <Cloud className="w-3.5 h-3.5 text-[#C99A45]" />
               <span>
-                Conectado en la nube ({user.email}) · Cada cambio se actualiza al instante en todos
-                los dispositivos.
+                Sincronización activa · Cada cambio se actualiza al instante en todos los
+                dispositivos.
               </span>
             </p>
           </div>
@@ -501,11 +678,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
             </button>
             <button
               type="button"
-              onClick={handleSignOut}
+              onClick={handleLock}
               className="px-3.5 py-2 rounded-lg bg-[#1D1714] hover:bg-[#271F1B] border border-[rgba(255,248,238,0.1)] text-xs font-medium text-[#A39689] hover:text-[#F5EFE6] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Salir</span>
+              <span>Bloquear</span>
             </button>
           </div>
         </div>
@@ -764,7 +941,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
           </div>
         )}
 
-        {/* TAB 3: REVIEWS, GENERAL CONFIG & BACKUP */}
+        {/* TAB 3: REVIEWS, GENERAL CONFIG, PASSWORD & BACKUP */}
         {activeTab === 'config' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             {/* General Settings Form */}
@@ -939,11 +1116,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
                 disabled={saving}
                 className="px-5 py-2.5 rounded-lg bg-[#C84B1C] hover:bg-[#B03F15] disabled:opacity-60 text-sm font-semibold text-[#F5EFE6] transition-colors cursor-pointer"
               >
-                Guardar Configuración en la Nube
+                Guardar Configuración
               </button>
             </form>
 
-            {/* Right Column: Reviews Manager + Backups */}
+            {/* Right Column: Reviews Manager + Change Password + Backups */}
             <div className="lg:col-span-5 space-y-6">
               {/* Reviews Manager */}
               <div className="bg-[#1D1714] border border-[rgba(255,248,238,0.08)] rounded-2xl p-6 space-y-4">
@@ -1016,13 +1193,72 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
                 </div>
               </div>
 
-              {/* Backups & Cloud Reset */}
+              {/* Password Change & Backups */}
               <div className="bg-[#1D1714] border border-[rgba(255,248,238,0.08)] rounded-2xl p-6 space-y-5">
                 <h2 className="font-display text-xl font-semibold text-[#F5EFE6] pb-3 border-b border-[rgba(255,248,238,0.08)]">
-                  Copias de Respaldo y Nube
+                  Contraseña y Copias de Respaldo
                 </h2>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {envManaged ? (
+                  <p className="text-xs text-[#A39689] leading-relaxed">
+                    La contraseña está configurada desde el secreto <code className="text-[#F5EFE6]">ADMIN_PASSCODE</code> del servidor.
+                  </p>
+                ) : (
+                  <form onSubmit={handleChangePassword} className="space-y-2.5">
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-[#8C7E72] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="password"
+                        autoComplete="current-password"
+                        value={currentPassword}
+                        onChange={(e) => {
+                          setCurrentPassword(e.target.value);
+                          if (passwordChangeError) setPasswordChangeError('');
+                        }}
+                        placeholder="Contraseña actual"
+                        className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#14100E] border border-[rgba(255,248,238,0.1)] text-xs text-[#F5EFE6] placeholder-[#6B5F55]"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => {
+                          setNewPassword(e.target.value);
+                          if (passwordChangeError) setPasswordChangeError('');
+                        }}
+                        placeholder="Nueva contraseña"
+                        className="w-full px-3 py-2 rounded-lg bg-[#14100E] border border-[rgba(255,248,238,0.1)] text-xs text-[#F5EFE6] placeholder-[#6B5F55]"
+                      />
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={confirmNewPassword}
+                        onChange={(e) => {
+                          setConfirmNewPassword(e.target.value);
+                          if (passwordChangeError) setPasswordChangeError('');
+                        }}
+                        placeholder="Confirmar nueva"
+                        className="w-full px-3 py-2 rounded-lg bg-[#14100E] border border-[rgba(255,248,238,0.1)] text-xs text-[#F5EFE6] placeholder-[#6B5F55]"
+                      />
+                    </div>
+                    {passwordChangeError && (
+                      <p role="alert" className="text-xs text-[#E58D6B]">
+                        {passwordChangeError}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="w-full py-2.5 px-3 rounded-lg bg-[#271F1B] hover:bg-[#C84B1C] disabled:opacity-60 text-xs font-semibold text-[#F5EFE6] transition-colors cursor-pointer"
+                    >
+                      Cambiar contraseña
+                    </button>
+                  </form>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[rgba(255,248,238,0.08)]">
                   <button
                     type="button"
                     onClick={handleExportBackup}
@@ -1382,8 +1618,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ data, onNotify, onExitAdmi
               ¿Restaurar datos originales?
             </h2>
             <p className="text-xs text-[#A39689] leading-relaxed">
-              Se volverán a cargar la carta, categorías y configuración iniciales en la nube para
-              todos los dispositivos.
+              Se volverán a cargar la carta, categorías y configuración iniciales en todos los
+              dispositivos.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button

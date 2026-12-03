@@ -17,7 +17,7 @@ import {
   saveCachedAppData,
   saveCart,
 } from './utils/storage';
-import { subscribeToRestaurantData } from './services/firestoreService';
+import { fetchRestaurantData, subscribeToLiveUpdates } from './services/apiService';
 import {
   InstagramLogoIcon,
   LosHermanosEmblem,
@@ -51,50 +51,39 @@ export default function App() {
     setToast(message);
   }, []);
 
+  const handleDataSynced = useCallback((nextData: AppData) => {
+    setData(nextData);
+    saveCachedAppData(nextData);
+  }, []);
+
   useEffect(() => {
     if (!toast) return;
     const t = window.setTimeout(() => setToast(null), 2600);
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Real-time cross-device synchronization from Firebase Firestore
+  // Real-time cross-device synchronization from backend server + SSE
   useEffect(() => {
-    const unsubscribe = subscribeToRestaurantData({
-      onConfig: (cloudConfig) => {
-        if (!cloudConfig) return;
-        setData((prev) => {
-          const next = { ...prev, config: cloudConfig };
-          saveCachedAppData(next);
-          return next;
-        });
-      },
-      onCategories: (cloudCategories) => {
-        if (cloudCategories.length === 0) return;
-        setData((prev) => {
-          const next = { ...prev, categories: cloudCategories };
-          saveCachedAppData(next);
-          return next;
-        });
-      },
-      onDishes: (cloudDishes) => {
-        if (cloudDishes.length === 0) return;
-        setData((prev) => {
-          const next = { ...prev, dishes: cloudDishes };
-          saveCachedAppData(next);
-          return next;
-        });
-      },
-      onReviews: (cloudReviews) => {
-        if (cloudReviews.length === 0) return;
-        setData((prev) => {
-          const next = { ...prev, reviews: cloudReviews };
-          saveCachedAppData(next);
-          return next;
-        });
-      },
+    let active = true;
+    fetchRestaurantData()
+      .then((serverData) => {
+        if (!active) return;
+        handleDataSynced(serverData);
+      })
+      .catch(() => {
+        // Fallback silently to cached/default data if served statically without API
+      });
+
+    const unsubscribe = subscribeToLiveUpdates((serverData) => {
+      if (!active) return;
+      handleDataSynced(serverData);
     });
-    return () => unsubscribe();
-  }, []);
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [handleDataSynced]);
 
   // Sync hash routing
   useEffect(() => {
@@ -313,6 +302,7 @@ export default function App() {
         {route === 'admin' && (
           <AdminView
             data={data}
+            onDataSynced={handleDataSynced}
             onNotify={showToast}
             onExitAdmin={() => navigate('inicio')}
           />

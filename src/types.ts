@@ -35,8 +35,9 @@ export interface Dish {
   categoryId: string;
   name: string;
   description: string;
+  ingredients?: string[];
   price: number;
-  image: string; // "sample:<key>", data:image/..., or https://...
+  image: string; // "sample:<key>", data:image/(webp|jpeg|png);base64,..., or https://...
   featured: boolean;
   outOfStock: boolean;
 }
@@ -56,6 +57,7 @@ export interface CartItem {
 }
 
 export interface AppData {
+  version?: number;
   config: RestaurantConfig;
   categories: Category[];
   dishes: Dish[];
