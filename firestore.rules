@@ -12,6 +12,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidSha256Hex(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]{64}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -20,26 +24,37 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
-    function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'calixdev.uy@gmail.com';
-    }
-
-    function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+    // Cryptographic proof verified atomically on every admin write in the exact same batch
+    function hasValidAdminGate() {
+      return exists(/databases/$(database)/documents/admin_security/vault) &&
+        existsAfter(/databases/$(database)/documents/admin_security/gate) &&
+        getAfter(/databases/$(database)/documents/admin_security/gate).data.updatedAt == request.time &&
+        getAfter(/databases/$(database)/documents/admin_security/gate).data.proofHash ==
+          get(/databases/$(database)/documents/admin_security/vault).data.passHash;
     }
 
     // --- Entity Validation Blueprints ---
+    function isValidVault(data) {
+      return data.keys().hasAll(['passHash', 'updatedAt']) &&
+        data.keys().hasOnly(['passHash', 'updatedAt']) &&
+        isValidSha256Hex(data.passHash) &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidStatus(data) {
+      return data.keys().hasAll(['configured', 'updatedAt']) &&
+        data.keys().hasOnly(['configured', 'updatedAt']) &&
+        data.configured is bool && data.configured == true &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidGate(data) {
+      return data.keys().hasAll(['proofHash', 'updatedAt']) &&
+        data.keys().hasOnly(['proofHash', 'updatedAt']) &&
+        isValidSha256Hex(data.proofHash) &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
     function isValidConfig(data) {
       return data.keys().hasAll([
           'name', 'heroTitle', 'heroSubtitle', 'whatsapp', 'whatsappDisplay',
@@ -116,87 +131,92 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
-    function isValidAdminMember(data) {
-      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
-        data.role is string && data.role == 'admin' &&
-        data.createdAt is timestamp && data.createdAt == request.time;
+    // --- Single-Password Admin Security Docs ---
+
+    // Public flag (no secrets) indicating whether the single admin password has been set
+    match /admin_security/status {
+      allow get: if true;
+      allow create: if isValidStatus(incoming()) &&
+        !exists(/databases/$(database)/documents/admin_security/vault) &&
+        existsAfter(/databases/$(database)/documents/admin_security/vault);
+      allow update, delete: if false;
     }
 
-    // --- Collection Rules ---
+    // Zero-read password digest vault (one-time setup, rotation requires current proof in gate)
+    match /admin_security/vault {
+      allow read, delete: if false;
+      allow create: if isValidVault(incoming()) &&
+        !exists(/databases/$(database)/documents/admin_security/vault) &&
+        existsAfter(/databases/$(database)/documents/admin_security/status);
+      allow update: if isValidVault(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['passHash', 'updatedAt']) &&
+        hasValidAdminGate();
+    }
+
+    // Zero-read atomic verification gate (must match vault.passHash)
+    match /admin_security/gate {
+      allow read, delete: if false;
+      allow create, update: if isValidGate(incoming()) &&
+        exists(/databases/$(database)/documents/admin_security/vault) &&
+        incoming().proofHash == get(/databases/$(database)/documents/admin_security/vault).data.passHash;
+    }
+
+    // --- Public Restaurant Collections ---
 
     // Singleton public restaurant config
     match /restaurant/config {
       allow get: if true;
-      allow create: if isVerifiedUser() && isValidConfig(incoming()) && isAdmin();
-      allow update: if isVerifiedUser() && isValidConfig(incoming()) && (
-        isAdmin() &&
+      allow create: if isValidConfig(incoming()) && hasValidAdminGate();
+      allow update: if isValidConfig(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'heroTitle', 'heroSubtitle', 'whatsapp', 'whatsappDisplay',
           'altPhone', 'address', 'city', 'lunchHours', 'dinnerHours',
           'googleMapsUrl', 'googleMapsEmbedUrl', 'googleReviewUrl',
           'googleRating', 'googleReviewCount', 'instagramHandle',
           'instagramUrl', 'updatedAt'
-        ])
-      );
-      allow delete: if isAdmin();
+        ]) &&
+        hasValidAdminGate();
+      allow delete: if hasValidAdminGate();
     }
 
     // Public menu categories
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId) && existing().isPublic == true;
       allow list: if resource.data.isPublic == true;
-      allow create: if isVerifiedUser() && isValidId(categoryId) && isValidCategory(incoming()) && isAdmin();
-      allow update: if isVerifiedUser() && isValidId(categoryId) && isValidCategory(incoming()) && (
-        isAdmin() &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'isPublic', 'updatedAt'])
-      );
-      allow delete: if isValidId(categoryId) && isAdmin();
+      allow create: if isValidId(categoryId) && isValidCategory(incoming()) && hasValidAdminGate();
+      allow update: if isValidId(categoryId) && isValidCategory(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'isPublic', 'updatedAt']) &&
+        hasValidAdminGate();
+      allow delete: if isValidId(categoryId) && hasValidAdminGate();
     }
 
     // Public menu dishes (referencing an existing category)
     match /dishes/{dishId} {
       allow get: if isValidId(dishId) && existing().isPublic == true;
       allow list: if resource.data.isPublic == true;
-      allow create: if isVerifiedUser() && isValidId(dishId) && isValidDish(incoming()) && isAdmin() &&
+      allow create: if isValidId(dishId) && isValidDish(incoming()) && hasValidAdminGate() &&
         existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId));
-      allow update: if isVerifiedUser() && isValidId(dishId) && isValidDish(incoming()) && (
-        isAdmin() &&
+      allow update: if isValidId(dishId) && isValidDish(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'categoryId', 'name', 'description', 'price', 'image',
           'featured', 'outOfStock', 'isPublic', 'updatedAt'
         ]) &&
-        existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))
-      );
-      allow delete: if isValidId(dishId) && isAdmin();
+        hasValidAdminGate() &&
+        existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId));
+      allow delete: if isValidId(dishId) && hasValidAdminGate();
     }
 
     // Public customer reviews
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId) && existing().isPublic == true;
       allow list: if resource.data.isPublic == true;
-      allow create: if isVerifiedUser() && isValidId(reviewId) && isValidReview(incoming()) && isAdmin();
-      allow update: if isVerifiedUser() && isValidId(reviewId) && isValidReview(incoming()) && (
-        isAdmin() &&
+      allow create: if isValidId(reviewId) && isValidReview(incoming()) && hasValidAdminGate();
+      allow update: if isValidId(reviewId) && isValidReview(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'author', 'origin', 'rating', 'quote', 'ordered', 'isPublic', 'updatedAt'
-        ])
-      );
-      allow delete: if isValidId(reviewId) && isAdmin();
-    }
-
-    // Admin RBAC registry (strictly isolated, zero public reads)
-    match /admins/{adminId} {
-      allow get: if isValidId(adminId) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminId));
-      allow list: if isAdmin() && resource.data.role == 'admin';
-      allow create: if isVerifiedUser() && isValidId(adminId) && isValidAdminMember(incoming()) && isAdmin();
-      allow update: if isVerifiedUser() && isValidId(adminId) && isValidAdminMember(incoming()) && (
-        isAdmin() &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role'])
-      );
-      allow delete: if isValidId(adminId) && isAdmin();
+        ]) &&
+        hasValidAdminGate();
+      allow delete: if isValidId(reviewId) && hasValidAdminGate();
     }
   }
 }

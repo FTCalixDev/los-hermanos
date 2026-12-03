@@ -99,16 +99,35 @@
       },
       "required": ["author", "origin", "rating", "quote", "ordered", "isPublic", "updatedAt"]
     },
-    "AdminMember": {
-      "title": "AdminMember",
-      "description": "Authorized administrator account mapped by Firebase Auth UID.",
+    "AdminSecurityStatus": {
+      "title": "AdminSecurityStatus",
+      "description": "Public boolean indicator showing whether the single admin password has been initialized.",
       "type": "object",
       "properties": {
-        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
-        "role": { "type": "string", "enum": ["admin"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "configured": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["email", "role", "createdAt"]
+      "required": ["configured", "updatedAt"]
+    },
+    "AdminSecurityVault": {
+      "title": "AdminSecurityVault",
+      "description": "Write-protected, zero-read document storing the PBKDF2-SHA256 hex digest of the single admin password.",
+      "type": "object",
+      "properties": {
+        "passHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passHash", "updatedAt"]
+    },
+    "AdminSecurityGate": {
+      "title": "AdminSecurityGate",
+      "description": "Write-only atomic proof document validated against AdminSecurityVault in the same batch as any admin write.",
+      "type": "object",
+      "properties": {
+        "proofHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["proofHash", "updatedAt"]
     }
   },
   "firestore": {
@@ -128,9 +147,17 @@
       "schema": { "$ref": "#/entities/Review" },
       "description": "Customer reviews shown on the public reviews view."
     },
-    "/admins/{adminId}": {
-      "schema": { "$ref": "#/entities/AdminMember" },
-      "description": "RBAC registry of authorized admin UIDs."
+    "/admin_security/status": {
+      "schema": { "$ref": "#/entities/AdminSecurityStatus" },
+      "description": "Public flag indicating whether the single owner password is already configured."
+    },
+    "/admin_security/vault": {
+      "schema": { "$ref": "#/entities/AdminSecurityVault" },
+      "description": "Zero-read vault storing the single changeable admin password hash."
+    },
+    "/admin_security/gate": {
+      "schema": { "$ref": "#/entities/AdminSecurityGate" },
+      "description": "Zero-read atomic verification gate required on every admin mutation."
     }
   }
 }

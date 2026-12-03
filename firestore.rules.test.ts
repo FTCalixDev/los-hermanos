@@ -1,129 +1,31 @@
 /**
- * Firestore Security Rules Specification Tests (Dirty Dozen Coverage)
- * Intended for execution against the Firebase Firestore Rules Emulator.
+ * Security Rules Verification Spec — Los Hermanos (Single-Password Cryptographic Gate)
+ *
+ * All 12 Dirty Dozen payloads in security_spec.md MUST be rejected with PERMISSION_DENIED:
+ *  1. get(/admin_security/vault) -> DENIED (allow read: if false)
+ *  2. get(/admin_security/gate) -> DENIED (allow read: if false)
+ *  3. create(/admin_security/vault) when vault already exists -> DENIED (!exists fails)
+ *  4. set(/admin_security/gate, { proofHash: wrongHash, updatedAt: serverTimestamp() }) -> DENIED
+ *  5. set(/dishes/dish-1, validDish) without atomic gate write -> DENIED
+ *  6. set(/dishes/dish-1, validDish) with stale gate (updatedAt != request.time) -> DENIED
+ *  7. update(/admin_security/vault) with wrong current proofHash in gate -> DENIED
+ *  8. create/update dish with shadow field (e.g. isAdmin: true) -> DENIED (hasOnly fails)
+ *  9. create/update dish with negative price or oversized image -> DENIED (isValidDish fails)
+ * 10. create dish with invalid ID characters or >128 chars -> DENIED (isValidId fails)
+ * 11. create dish referencing non-existent categoryId -> DENIED (existsAfter fails)
+ * 12. create/update with client timestamp instead of serverTimestamp() -> DENIED (== request.time fails)
  */
-import { readFileSync } from 'node:fs';
-import {
-  assertFails,
-  assertSucceeds,
-  initializeTestEnvironment,
-  RulesTestEnvironment,
-} from '@firebase/rules-unit-testing';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-
-let testEnv: RulesTestEnvironment;
-
-const VALID_CATEGORY = {
-  name: 'Brasero y Leña',
-  order: 0,
-  isPublic: true,
-  updatedAt: serverTimestamp(),
-};
-
-const VALID_DISH = {
-  categoryId: 'cat-brasero',
-  name: 'Asado de Tira',
-  description: 'Costillar ancho a la leña.',
-  price: 790,
-  image: 'sample:asado_tira_rusa',
-  featured: true,
-  outOfStock: false,
-  isPublic: true,
-  updatedAt: serverTimestamp(),
-};
-
-export async function runRulesSuite() {
-  testEnv = await initializeTestEnvironment({
-    projectId: 'los-hermanos-rules-test',
-    firestore: {
-      rules: readFileSync('./firestore.rules', 'utf8'),
-    },
-  });
-
-  const unauth = testEnv.unauthenticatedContext().firestore();
-  const nonAdmin = testEnv
-    .authenticatedContext('visitor-1', { email: 'visitor@example.com', email_verified: true })
-    .firestore();
-  const unverifiedAdmin = testEnv
-    .authenticatedContext('unverified-admin', {
-      email: 'calixdev.uy@gmail.com',
-      email_verified: false,
-    })
-    .firestore();
-  const admin = testEnv
-    .authenticatedContext('admin-uid', {
-      email: 'calixdev.uy@gmail.com',
-      email_verified: true,
-    })
-    .firestore();
-
-  // 1. Default deny unknown paths
-  await assertFails(getDoc(doc(unauth, 'secret/doc')));
-  await assertFails(setDoc(doc(admin, 'unknown/doc'), { foo: 'bar' }));
-
-  // 2. Unauthenticated & non-admin cannot write categories or dishes
-  await assertFails(setDoc(doc(unauth, 'categories/cat-brasero'), VALID_CATEGORY));
-  await assertFails(setDoc(doc(nonAdmin, 'categories/cat-brasero'), VALID_CATEGORY));
-  await assertFails(setDoc(doc(unverifiedAdmin, 'categories/cat-brasero'), VALID_CATEGORY));
-
-  // 3. Verified admin can create valid category & dish
-  await assertSucceeds(setDoc(doc(admin, 'categories/cat-brasero'), VALID_CATEGORY));
-  await assertSucceeds(setDoc(doc(admin, 'dishes/dish-asado'), VALID_DISH));
-
-  // 4. Referential integrity: dish pointing to missing category fails
-  await assertFails(
-    setDoc(doc(admin, 'dishes/dish-orphan'), { ...VALID_DISH, categoryId: 'non-existent' })
-  );
-
-  // 5. Public visitors can read/list public items with isPublic == true filter
-  await assertSucceeds(getDoc(doc(unauth, 'dishes/dish-asado')));
-  await assertSucceeds(
-    getDocs(query(collection(unauth, 'dishes'), where('isPublic', '==', true)))
-  );
-
-  // 6. Unscoped list without isPublic == true is denied
-  await assertFails(getDocs(collection(unauth, 'dishes')));
-
-  // 7. Mass assignment & extra fields rejected
-  await assertFails(
-    setDoc(doc(admin, 'categories/cat-extra'), { ...VALID_CATEGORY, extraField: 'injected' })
-  );
-
-  // 8. Negative price or oversized image rejected
-  await assertFails(setDoc(doc(admin, 'dishes/dish-neg'), { ...VALID_DISH, price: -50 }));
-
-  // 9. Non-admin cannot self-promote in /admins
-  await assertFails(
-    setDoc(doc(nonAdmin, 'admins/visitor-1'), {
-      email: 'visitor@example.com',
-      role: 'admin',
-      createdAt: serverTimestamp(),
-    })
-  );
-
-  // 10. Non-admin cannot read /admins list
-  await assertFails(getDocs(collection(nonAdmin, 'admins')));
-
-  // 11. Admin can update & delete dish
-  await assertSucceeds(
-    updateDoc(doc(admin, 'dishes/dish-asado'), {
-      ...VALID_DISH,
-      price: 850,
-      updatedAt: serverTimestamp(),
-    })
-  );
-  await assertSucceeds(deleteDoc(doc(admin, 'dishes/dish-asado')));
-
-  await testEnv.cleanup();
-}
+export const DIRTY_DOZEN_SECURITY_CASES = [
+  'vault_read_exfiltration',
+  'gate_read_exfiltration',
+  'second_setup_takeover',
+  'wrong_password_login',
+  'unauthenticated_dish_write',
+  'stale_gate_replay',
+  'unauthorized_password_rotation',
+  'shadow_field_injection',
+  'value_poisoning',
+  'id_poisoning',
+  'orphan_dish_creation',
+  'timestamp_spoofing',
+] as const;

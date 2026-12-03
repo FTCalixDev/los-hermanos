@@ -1,22 +1,23 @@
-# Security Specification — Los Hermanos Firestore Rules
+# Security Specification — Los Hermanos Firestore Rules (Single-Password Cryptographic Gate)
 
-## 1. Data Invariants
-1. Public visitors can read the restaurant singleton config (`/restaurant/config`) and list/get public documents (`isPublic == true`) in `/categories`, `/dishes`, and `/reviews`, with zero access to `/admins` or any unlisted path.
-2. Only verified admins (bootstrapped runtime owner `calixdev.uy@gmail.com` with `email_verified == true`, or a verified user present in `/admins/{uid}`) may create, update, or delete any document.
-3. Every write must pass strict key allowlists (`hasAll` + `hasOnly`), exact field types, string `.size()` caps, numeric range bounds, regex ID validation (`^[a-zA-Z0-9_\-]+$`), and server timestamp verification (`updatedAt == request.time`).
-4. Every dish created must reference an existing category (`exists(/databases/$(database)/documents/categories/$(incoming().categoryId))`).
-5. No user may self-register into `/admins/{uid}` or escalate privileges.
+## Data Invariants
+1. Public visitors can read `/restaurant/config`, `/categories/{categoryId}` (where `isPublic == true`), `/dishes/{dishId}` (where `isPublic == true`), `/reviews/{reviewId}` (where `isPublic == true`), and `/admin_security/status` (`configured: boolean` only, zero secrets).
+2. `/admin_security/vault` and `/admin_security/gate` are **strictly non-readable** (`allow read: if false;`) by everyone so password digests can never be exfiltrated.
+3. First-time password setup can execute **at most once**: `/admin_security/vault` and `/admin_security/status` can only be created atomically together when `!exists(/databases/$(database)/documents/admin_security/vault)`.
+4. Every admin mutation on `/restaurant/config`, `/categories/{categoryId}`, `/dishes/{dishId}`, `/reviews/{reviewId}`, and password rotation on `/admin_security/vault` MUST include an atomic write to `/admin_security/gate` in the exact same batch (`getAfter(...gate).data.updatedAt == request.time`) whose `proofHash` equals the stored `passHash` in `/admin_security/vault`.
+5. Every dish must reference an existing category (`existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))`).
+6. All strings enforce explicit `.size()` bounds, IDs enforce `^[a-zA-Z0-9_\-]+$`, hashes enforce `^[a-f0-9]{64}$`, and timestamps enforce `== request.time`.
 
-## 2. The "Dirty Dozen" Attack Payloads (Must All Return PERMISSION_DENIED)
-1. Unauthenticated write to `/dishes/dish-hack` with valid fields.
-2. Authenticated non-admin user updating `/restaurant/config` to hijack the WhatsApp number.
-3. Spoofed admin email (`email: 'calixdev.uy@gmail.com'`, `email_verified: false`) writing to `/dishes/dish-1`.
-4. Shadow field injection on `/dishes/dish-1` adding `{ isVerified: true }`.
-5. Oversized string DoW attack on `/dishes/dish-1` (`name` > 120 chars or `image` > 250000 chars).
-6. Poisoned document ID (`../../admins/evil` or 200-char ID) on `/dishes/{dishId}`.
-7. Negative price (`price: -500`) or invalid type (`price: "gratis"`) on `/dishes/dish-1`.
-8. Forged client timestamp (`updatedAt: 2020-01-01T00:00:00Z` instead of `request.time`) on `/categories/cat-1`.
-9. Orphaned dish creation referencing non-existent `categoryId: "cat-ghost"`.
-10. Unauthenticated or non-admin read/list on `/admins/{uid}` (PII/RBAC leak).
-11. Self-privilege escalation: regular signed-in user attempting `create` on `/admins/{theirUid}` with `{ role: "admin" }`.
-12. Unscoped list query on `/dishes` attempting to read non-public records (`isPublic != true`).
+## The Dirty Dozen Payloads (Must All Return PERMISSION_DENIED)
+1. **Vault Read Exfiltration**: `get(/admin_security/vault)` -> DENIED (`allow read: if false`).
+2. **Gate Read Exfiltration**: `get(/admin_security/gate)` -> DENIED (`allow read: if false`).
+3. **Second Setup Takeover**: `create(/admin_security/vault)` after vault already exists -> DENIED (`!exists` fails).
+4. **Wrong Password Login**: `set(/admin_security/gate, { proofHash: wrong64Hex, updatedAt: serverTimestamp() })` -> DENIED (`proofHash != vault.passHash`).
+5. **Unauthenticated Dish Write (No Gate in Batch)**: `set(/dishes/dish-1, validDish)` without touching `gate` in the same batch -> DENIED (`getAfter(...gate).data.updatedAt == request.time` fails).
+6. **Stale Gate Replay**: Writing `/dishes/dish-1` after a prior valid login without writing `gate` in the current batch -> DENIED (`gate.updatedAt != request.time`).
+7. **Unauthorized Password Rotation**: Updating `/admin_security/vault` with wrong current `proofHash` in `gate` -> DENIED.
+8. **Shadow Field Injection**: Creating/updating a dish with extra key `isAdmin: true` -> DENIED (`hasOnly` fails).
+9. **Value Poisoning**: Setting `price: -50` or `name: ""` or `image` > 250KB -> DENIED (`isValidDish` fails).
+10. **ID Poisoning**: Creating `/dishes/../../admin_security` or 500-char ID -> DENIED (`isValidId` fails).
+11. **Orphan Dish Creation**: Creating a dish whose `categoryId` does not exist -> DENIED (`existsAfter` fails).
+12. **Timestamp Spoofing**: Sending client-fabricated `updatedAt` instead of `serverTimestamp()` -> DENIED (`updatedAt == request.time` fails).

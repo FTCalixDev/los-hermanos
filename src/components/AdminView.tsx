@@ -111,7 +111,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       })
       .catch(() => {
         if (!active) return;
-        setAuthError('No pudimos conectar con el servidor de administración.');
+        setAuthError('No pudimos conectar con la base de datos en la nube. Verificá tu conexión.');
       })
       .finally(() => {
         if (active) setStatusLoading(false);
