@@ -1,0 +1,202 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'calixdev.uy@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidConfig(data) {
+      return data.keys().hasAll([
+          'name', 'heroTitle', 'heroSubtitle', 'whatsapp', 'whatsappDisplay',
+          'altPhone', 'address', 'city', 'lunchHours', 'dinnerHours',
+          'googleMapsUrl', 'googleMapsEmbedUrl', 'googleReviewUrl',
+          'googleRating', 'googleReviewCount', 'instagramHandle',
+          'instagramUrl', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'heroTitle', 'heroSubtitle', 'whatsapp', 'whatsappDisplay',
+          'altPhone', 'address', 'city', 'lunchHours', 'dinnerHours',
+          'googleMapsUrl', 'googleMapsEmbedUrl', 'googleReviewUrl',
+          'googleRating', 'googleReviewCount', 'instagramHandle',
+          'instagramUrl', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.heroTitle is string && data.heroTitle.size() >= 1 && data.heroTitle.size() <= 200 &&
+        data.heroSubtitle is string && data.heroSubtitle.size() <= 300 &&
+        data.whatsapp is string && data.whatsapp.size() >= 6 && data.whatsapp.size() <= 25 &&
+        data.whatsappDisplay is string && data.whatsappDisplay.size() >= 6 && data.whatsappDisplay.size() <= 30 &&
+        data.altPhone is string && data.altPhone.size() <= 30 &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 160 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 160 &&
+        data.lunchHours is string && data.lunchHours.size() >= 1 && data.lunchHours.size() <= 40 &&
+        data.dinnerHours is string && data.dinnerHours.size() >= 1 && data.dinnerHours.size() <= 40 &&
+        data.googleMapsUrl is string && data.googleMapsUrl.size() <= 500 &&
+        data.googleMapsEmbedUrl is string && data.googleMapsEmbedUrl.size() <= 500 &&
+        data.googleReviewUrl is string && data.googleReviewUrl.size() <= 500 &&
+        data.googleRating is string && data.googleRating.size() >= 1 && data.googleRating.size() <= 10 &&
+        data.googleReviewCount is number && data.googleReviewCount >= 0 && data.googleReviewCount <= 100000 &&
+        data.instagramHandle is string && data.instagramHandle.size() <= 60 &&
+        data.instagramUrl is string && data.instagramUrl.size() <= 300 &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'order', 'isPublic', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'order', 'isPublic', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.order is number && data.order >= 0 && data.order <= 1000 &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidDish(data) {
+      return data.keys().hasAll([
+          'categoryId', 'name', 'description', 'price', 'image',
+          'featured', 'outOfStock', 'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'categoryId', 'name', 'description', 'price', 'image',
+          'featured', 'outOfStock', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.categoryId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.description is string && data.description.size() <= 400 &&
+        data.price is number && data.price >= 0 && data.price <= 1000000 &&
+        data.image is string && data.image.size() <= 250000 &&
+        data.featured is bool &&
+        data.outOfStock is bool &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['author', 'origin', 'rating', 'quote', 'ordered', 'isPublic', 'updatedAt']) &&
+        data.keys().hasOnly(['author', 'origin', 'rating', 'quote', 'ordered', 'isPublic', 'updatedAt']) &&
+        data.author is string && data.author.size() >= 1 && data.author.size() <= 100 &&
+        data.origin is string && data.origin.size() <= 100 &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.quote is string && data.quote.size() >= 1 && data.quote.size() <= 600 &&
+        data.ordered is string && data.ordered.size() <= 150 &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role is string && data.role == 'admin' &&
+        data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // Singleton public restaurant config
+    match /restaurant/config {
+      allow get: if true;
+      allow create: if isVerifiedUser() && isValidConfig(incoming()) && isAdmin();
+      allow update: if isVerifiedUser() && isValidConfig(incoming()) && (
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'heroTitle', 'heroSubtitle', 'whatsapp', 'whatsappDisplay',
+          'altPhone', 'address', 'city', 'lunchHours', 'dinnerHours',
+          'googleMapsUrl', 'googleMapsEmbedUrl', 'googleReviewUrl',
+          'googleRating', 'googleReviewCount', 'instagramHandle',
+          'instagramUrl', 'updatedAt'
+        ])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Public menu categories
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isVerifiedUser() && isValidId(categoryId) && isValidCategory(incoming()) && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(categoryId) && isValidCategory(incoming()) && (
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'isPublic', 'updatedAt'])
+      );
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    // Public menu dishes (referencing an existing category)
+    match /dishes/{dishId} {
+      allow get: if isValidId(dishId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isVerifiedUser() && isValidId(dishId) && isValidDish(incoming()) && isAdmin() &&
+        existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId));
+      allow update: if isVerifiedUser() && isValidId(dishId) && isValidDish(incoming()) && (
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'categoryId', 'name', 'description', 'price', 'image',
+          'featured', 'outOfStock', 'isPublic', 'updatedAt'
+        ]) &&
+        existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))
+      );
+      allow delete: if isValidId(dishId) && isAdmin();
+    }
+
+    // Public customer reviews
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isVerifiedUser() && isValidId(reviewId) && isValidReview(incoming()) && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(reviewId) && isValidReview(incoming()) && (
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'author', 'origin', 'rating', 'quote', 'ordered', 'isPublic', 'updatedAt'
+        ])
+      );
+      allow delete: if isValidId(reviewId) && isAdmin();
+    }
+
+    // Admin RBAC registry (strictly isolated, zero public reads)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminId));
+      allow list: if isAdmin() && resource.data.role == 'admin';
+      allow create: if isVerifiedUser() && isValidId(adminId) && isValidAdminMember(incoming()) && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(adminId) && isValidAdminMember(incoming()) && (
+        isAdmin() &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role'])
+      );
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+  }
+}

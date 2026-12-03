@@ -1,0 +1,136 @@
+{
+  "entities": {
+    "RestaurantConfig": {
+      "title": "RestaurantConfig",
+      "description": "Public restaurant settings, hours, contact info, and map links for Los Hermanos.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "heroTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "heroSubtitle": { "type": "string", "maxLength": 300 },
+        "whatsapp": { "type": "string", "minLength": 6, "maxLength": 25 },
+        "whatsappDisplay": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "altPhone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "lunchHours": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "dinnerHours": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "googleMapsUrl": { "type": "string", "maxLength": 500 },
+        "googleMapsEmbedUrl": { "type": "string", "maxLength": 500 },
+        "googleReviewUrl": { "type": "string", "maxLength": 500 },
+        "googleRating": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "googleReviewCount": { "type": "number" },
+        "instagramHandle": { "type": "string", "maxLength": 60 },
+        "instagramUrl": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "heroTitle",
+        "heroSubtitle",
+        "whatsapp",
+        "whatsappDisplay",
+        "altPhone",
+        "address",
+        "city",
+        "lunchHours",
+        "dinnerHours",
+        "googleMapsUrl",
+        "googleMapsEmbedUrl",
+        "googleReviewUrl",
+        "googleRating",
+        "googleReviewCount",
+        "instagramHandle",
+        "instagramUrl",
+        "updatedAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Public menu section/category ordered in the digital menu.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "order": { "type": "number" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "order", "isPublic", "updatedAt"]
+    },
+    "Dish": {
+      "title": "Dish",
+      "description": "Public menu item with price, stock availability, and photo reference.",
+      "type": "object",
+      "properties": {
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "price": { "type": "number" },
+        "image": { "type": "string", "maxLength": 250000 },
+        "featured": { "type": "boolean" },
+        "outOfStock": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "categoryId",
+        "name",
+        "description",
+        "price",
+        "image",
+        "featured",
+        "outOfStock",
+        "isPublic",
+        "updatedAt"
+      ]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Public verified customer review displayed on the reviews page.",
+      "type": "object",
+      "properties": {
+        "author": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "origin": { "type": "string", "maxLength": 100 },
+        "rating": { "type": "number" },
+        "quote": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "ordered": { "type": "string", "maxLength": 150 },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["author", "origin", "rating", "quote", "ordered", "isPublic", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized administrator account mapped by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/restaurant/config": {
+      "schema": { "$ref": "#/entities/RestaurantConfig" },
+      "description": "Singleton public configuration document for the restaurant."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Menu categories displayed across all devices."
+    },
+    "/dishes/{dishId}": {
+      "schema": { "$ref": "#/entities/Dish" },
+      "description": "Menu dishes synchronized in real time across all devices."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Customer reviews shown on the public reviews view."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "RBAC registry of authorized admin UIDs."
+    }
+  }
+}

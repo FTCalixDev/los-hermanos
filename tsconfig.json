@@ -21,8 +21,9 @@
         "./*"
       ]
     },
+    "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "docs"]
+  "exclude": ["dist", "docs", "firestore.rules.test.ts"]
 }

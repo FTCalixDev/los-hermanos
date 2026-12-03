@@ -4,37 +4,74 @@
   :root {
     --font-display: "Fraunces", Georgia, serif;
     --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-hand: "Caveat", cursive;
+    --bg-dark: #14100E;
+    --surface-dark: #1D1714;
+    --bg-bone: #F5EFE6;
+    --accent-fire: #C84B1C;
+    --accent-brass: #C99A45;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #1C1917;
-    color: #F5F0E6;
+    background-color: #14100E;
+    color: #F5EFE6;
     overflow-x: hidden;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
+}
 
-  .font-hand {
-    font-family: var(--font-hand);
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
-.fogon-glow {
-  background-color: #1C1917;
-  background-image: radial-gradient(circle at 50% 0%, rgba(234, 88, 12, 0.18) 0%, rgba(200, 75, 49, 0.07) 45%, rgba(28, 25, 23, 0) 75%);
+.animate-page-enter {
+  animation: page-enter 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.chalkboard-surface {
-  background-color: #171412;
-  background-image: radial-gradient(rgba(245, 240, 230, 0.03) 1px, transparent 0);
-  background-size: 24px 24px;
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
 }
 
-.mantel-surface {
-  background-color: #F5F0E6;
-  color: #26211D;
+.animate-sheet-up {
+  animation: sheet-up 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes drawer-left {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.animate-drawer-left {
+  animation: drawer-left 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
