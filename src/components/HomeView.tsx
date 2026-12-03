@@ -85,7 +85,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   className="font-display font-semibold text-[#F5EFE6] tracking-tight leading-[1.08] mb-5"
                   style={{ fontSize: 'clamp(2.1rem, 3.8vw, 3.35rem)', textWrap: 'balance' }}
                 >
-                  {config.heroTitle}
+                  {config.heroTitle.replace(/\.+$/, '')}
                 </h1>
 
                 <p className="text-sm sm:text-base text-[#B5A89C] leading-relaxed max-w-xl mb-8 line-clamp-2">
