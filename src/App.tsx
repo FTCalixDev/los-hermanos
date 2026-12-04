@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   Lock,
@@ -31,6 +31,7 @@ import { ReviewsView } from './components/ReviewsView';
 import { LocationView } from './components/LocationView';
 import { AdminView } from './components/AdminView';
 import { CartDrawer } from './components/CartDrawer';
+import { IntroLoader } from './components/IntroLoader';
 
 const VALID_ROUTES: PageRoute[] = ['inicio', 'carta', 'resenas', 'ubicacion', 'admin'];
 
@@ -46,6 +47,25 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false);
   const [lightboxPhoto, setLightboxPhoto] = useState<SamplePhotoSpec | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [introDone, setIntroDone] = useState<boolean>(() => parseHashRoute() === 'admin');
+  const desktopLogoRef = useRef<HTMLSpanElement | null>(null);
+  const mobileLogoRef = useRef<HTMLSpanElement | null>(null);
+
+  const getTargetLogoEl = useCallback(() => {
+    const desktopEl = desktopLogoRef.current;
+    if (desktopEl && desktopEl.offsetWidth > 0 && desktopEl.offsetHeight > 0) {
+      return desktopEl;
+    }
+    const mobileEl = mobileLogoRef.current;
+    if (mobileEl && mobileEl.offsetWidth > 0 && mobileEl.offsetHeight > 0) {
+      return mobileEl;
+    }
+    return null;
+  }, []);
+
+  const handleIntroLandingComplete = useCallback(() => {
+    setIntroDone(true);
+  }, []);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -170,16 +190,30 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#14100E] text-[#F5EFE6] flex flex-col pb-[72px] md:pb-0">
+      {!introDone && (
+        <IntroLoader
+          getTargetLogoEl={getTargetLogoEl}
+          onLandingComplete={handleIntroLandingComplete}
+        />
+      )}
+
       {/* DESKTOP EDITORIAL HEADER (>= 768px) */}
       <header className="hidden md:block sticky top-0 z-40 bg-[#14100E]/90 backdrop-blur-md border-b border-[rgba(255,248,238,0.08)]">
         <div className="max-w-6xl mx-auto px-8 lg:px-10 h-18 flex items-center justify-between gap-8">
-          {/* Left: Brand Lockup */}
+          {/* Left: Brand Lockup (Larger emblem inside exact unchanged h-18 navbar height) */}
           <button
             type="button"
             onClick={() => navigate('inicio')}
-            className="flex items-center gap-3 text-left cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center gap-3 text-left cursor-pointer whitespace-nowrap shrink-0 h-full"
           >
-            <LosHermanosEmblem size="xs" />
+            <span
+              ref={desktopLogoRef}
+              className={`inline-flex items-center justify-center transition-opacity duration-200 ${
+                introDone ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
+              <LosHermanosEmblem size="header" />
+            </span>
             <span className="font-display text-lg font-semibold tracking-tight text-[#F5EFE6]">
               {data.config.name}
             </span>
@@ -240,9 +274,16 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigate('inicio')}
-            className="flex items-center gap-2.5 cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 cursor-pointer whitespace-nowrap shrink-0 h-full"
           >
-            <LosHermanosEmblem size="xs" />
+            <span
+              ref={mobileLogoRef}
+              className={`inline-flex items-center justify-center transition-opacity duration-200 ${
+                introDone ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
+              <LosHermanosEmblem size="header-mobile" />
+            </span>
             <span className="font-display text-base font-semibold text-[#F5EFE6]">
               {data.config.name}
             </span>

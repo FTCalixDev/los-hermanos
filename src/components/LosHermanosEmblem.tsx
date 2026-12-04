@@ -188,21 +188,25 @@ export const WhatsAppLogoIcon: React.FC<{ className?: string }> = ({ className =
 );
 
 interface EmblemProps {
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'header' | 'header-mobile' | 'custom';
   className?: string;
 }
 
 export const LosHermanosEmblem: React.FC<EmblemProps> = ({ size = 'md', className = '' }) => {
+  const curveId = React.useId();
   const dims = {
     xs: 'w-9 h-9',
     sm: 'w-11 h-11',
     md: 'w-16 h-16',
     lg: 'w-28 h-28 sm:w-32 sm:h-32',
+    header: 'w-[58px] h-[58px]',
+    'header-mobile': 'w-11 h-11',
+    custom: '',
   }[size];
 
   return (
     <div
-      className={`relative inline-flex items-center justify-center rounded-full bg-[#0E0B0A] border border-[rgba(255,248,238,0.12)] select-none shrink-0 ${dims} ${className}`}
+      className={`relative inline-flex items-center justify-center rounded-full bg-[#0E0B0A] border border-[rgba(255,248,238,0.14)] select-none shrink-0 ${dims} ${className}`}
       title="Restaurante y Parrillada Los Hermanos"
     >
       <svg
@@ -304,7 +308,7 @@ export const LosHermanosEmblem: React.FC<EmblemProps> = ({ size = 'md', classNam
         >
           y
         </text>
-        <path id="parrilladaCurve" d="M 68 188 Q 120 208 172 188" fill="transparent" />
+        <path id={curveId} d="M 68 188 Q 120 208 172 188" fill="transparent" />
         <text
           fill="#F5EFE6"
           fontFamily="Fraunces, Georgia, serif"
@@ -312,7 +316,7 @@ export const LosHermanosEmblem: React.FC<EmblemProps> = ({ size = 'md', classNam
           fontSize="11"
           letterSpacing="1.4"
         >
-          <textPath href="#parrilladaCurve" startOffset="50%" textAnchor="middle">
+          <textPath href={`#${curveId}`} startOffset="50%" textAnchor="middle">
             PARRILLADA
           </textPath>
         </text>
